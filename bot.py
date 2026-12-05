@@ -1,26 +1,24 @@
-import os
-import threading
+import json, random, os, threading
 from flask import Flask
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 
-app = Flask(__name__)
+OWNER_ID = 8667719634
+TOKEN = "9088752880:AAG2WZh1LZ-rY-LCXCs8_MZMPCeciOnP3ck"
 
-@app.route('/')
+# ===== Flask чтобы Render не убивал бота =====
+flask_app = Flask(__name__)
+
+@flask_app.route('/')
 def home():
     return "Bot is alive!"
 
 def run_web():
     port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    # use_reloader=False - обязательно, иначе будет 2 бота
+    flask_app.run(host="0.0.0.0", port=port, use_reloader=False)
 
-threading.Thread(target=run_web, daemon=True).start()
-
-import json, random
-from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
-OWNER_ID = 8667719634
-TOKEN = "9088752880:AAG2WZh1LZ-rY-LCXCs8_MZMPCeciOnP3ck"
-
-# ========== МОДЕРАЦИЯ ==========
+# ===== МОДЕРАЦИЯ =====
 ROLES = {
     "user": 0,
     "helper": 1,
@@ -63,15 +61,6 @@ def save_roles():
 def is_top_admin(uid):
     return get_level(uid) >= ROLES["coowner"]
 
-# ========== ИГРОКИ + ФОТКИ, КОТОРЫЕ ТЫ СКИДАЛ / Я СГЕНЕРИЛ ==========
-# Фотки должны лежать рядом с кодом с этими именами:
-# sub3.jpg - Sub3 💀
-# sub5.jpg - Sub5 😬
-# ltn.jpg - Ltn 😐
-# mtn.jpg - Mtn 😎
-# htn.jpg - Htn 🔥
-# chad.jpg - Chad 😈
-# true_adam.jpg - True Adam 👑
 PLAYER_RANKS = {
     "sub3": ("sub3.jpg", "Sub3 💀"),
     "sub5": ("sub5.jpg", "Sub5 😬"),
@@ -90,7 +79,6 @@ except: player_ranks = {}
 def save_players():
     with open("players.json", "w") as f: json.dump(player_ranks, f)
 
-# ========== СКУЛЫ ==========
 try:
     with open("stats.json", "r") as f: stats = json.load(f)
 except: stats = {}
@@ -100,8 +88,6 @@ def save_stats():
 
 def get_stats(uid):
     return stats.get(str(uid), {"cheekbones": 0, "pampers": 0})
-
-# ========== КОМАНДЫ ==========
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -252,15 +238,20 @@ async def topcheek(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += f"{i}. ID {uid} — {s['cheekbones']} скул 💅\n"
     await update.message.reply_text(text)
 
-app = ApplicationBuilder().token(TOKEN).build()
-app.add_handler(CommandHandler("start", start))
-app.add_handler(CommandHandler("pump", pump))
-app.add_handler(CommandHandler("grant", grant))
-app.add_handler(CommandHandler("revoke", revoke))
-app.add_handler(CommandHandler("myrole", myrole))
-app.add_handler(CommandHandler("GiveRank", giverank))
-app.add_handler(CommandHandler("AdminPump", adminpump))
-app.add_handler(CommandHandler("mystats", mystats))
-app.add_handler(CommandHandler("myprofile", myprofile))
-app.add_handler(CommandHandler("topcheek", topcheek))
-app.run_polling()
+if __name__ == "__main__":
+    # ВАЖНО: daemon=False - это и чинит Fatal 134
+    t = threading.Thread(target=run_web, daemon=False)
+    t.start()
+
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("pump", pump))
+    app.add_handler(CommandHandler("grant", grant))
+    app.add_handler(CommandHandler("revoke", revoke))
+    app.add_handler(CommandHandler("myrole", myrole))
+    app.add_handler(CommandHandler("GiveRank", giverank))
+    app.add_handler(CommandHandler("AdminPump", adminpump))
+    app.add_handler(CommandHandler("mystats", mystats))
+    app.add_handler(CommandHandler("myprofile", myprofile))
+    app.add_handler(CommandHandler("topcheek", topcheek))
+    app.run_polling()
