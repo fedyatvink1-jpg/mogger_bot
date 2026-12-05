@@ -1,10 +1,10 @@
+TOKEN = "9088752880:AAG2WZh1LZ-rY-LCXCs8_MZMPCeciOnP3ck"
 import json, random, os, threading
 from flask import Flask
 from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 OWNER_ID = 8667719634
-TOKEN = "9088752880:AAG2WZh1LZ-rY-LCXCs8_MZMPCeciOnP3ck"
 
 # ===== Flask чтобы Render не убивал бота =====
 flask_app = Flask(__name__)
@@ -15,7 +15,6 @@ def home():
 
 def run_web():
     port = int(os.environ.get("PORT", 10000))
-    # use_reloader=False - обязательно, иначе будет 2 бота
     flask_app.run(host="0.0.0.0", port=port, use_reloader=False)
 
 # ===== МОДЕРАЦИЯ =====
@@ -92,7 +91,7 @@ def get_stats(uid):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 Привет!\n\n"
-        "/pump - получить ранг игрока\n"
+        "/pump или просто памп - качать скулы и получить ранг\n"
         "/mystats - мой профиль\n"
         "/topcheek - топ по скулам\n\n"
         "Для модерации:\n"
@@ -105,12 +104,26 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def pump(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
     rank = random.choices(list(PLAYER_RANKS.keys()), weights=WEIGHTS, k=1)[0]
-    player_ranks[str(update.effective_user.id)] = rank
+    player_ranks[str(uid)] = rank
     save_players()
+    # теперь памп реально качает скулы
+    amount = random.randint(10, 50)
+    s = get_stats(uid)
+    s["cheekbones"] += amount
+    s["pampers"] += 1
+    stats[str(uid)] = s
+    save_stats()
+
     photo, caption = PLAYER_RANKS[rank]
-    with open(photo, "rb") as p:
-        await update.message.reply_photo(photo=p, caption=f"Твой ранг: {caption}")
+    text = f"Твой ранг: {caption}\n\n🦴 +{amount} к скулам!\n🦴 Скулы теперь: {s['cheekbones']}\n💅 Памперов: {s['pampers']}"
+    try:
+        with open(photo, "rb") as p:
+            await update.message.reply_photo(photo=p, caption=text)
+    except FileNotFoundError:
+        # если фотки нет на GitHub - не падаем, а шлем текстом
+        await update.message.reply_text(f"😈 КАЧАЕМ СКУЛЫ...\n\n{text}")
 
 async def grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
     my_level = get_level(update.effective_user.id)
@@ -170,8 +183,12 @@ async def giverank(update: Update, context: ContextTypes.DEFAULT_TYPE):
     player_ranks[str(target.id)] = rank_input
     save_players()
     photo, caption = PLAYER_RANKS[rank_input]
-    with open(photo, "rb") as p:
-        await update.message.reply_photo(photo=p, caption=f"👑 Владелец выдал ранг!\n\n@{target.username} теперь: {caption}")
+    text = f"👑 Владелец выдал ранг!\n\n@{target.username} теперь: {caption}"
+    try:
+        with open(photo, "rb") as p:
+            await update.message.reply_photo(photo=p, caption=text)
+    except FileNotFoundError:
+        await update.message.reply_text(text)
 
 async def adminpump(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_top_admin(update.effective_user.id):
@@ -239,7 +256,6 @@ async def topcheek(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text)
 
 if __name__ == "__main__":
-    # ВАЖНО: daemon=False - это и чинит Fatal 134
     t = threading.Thread(target=run_web, daemon=False)
     t.start()
 
@@ -254,4 +270,6 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("mystats", mystats))
     app.add_handler(CommandHandler("myprofile", myprofile))
     app.add_handler(CommandHandler("topcheek", topcheek))
+    # ВОТ ЭТО ГЛАВНОЕ - теперь работает и просто слово "памп" без слеша
+    app.add_handler(MessageHandler(filters.Regex(r'(?i)^(памп|pump|качай|качаю скулы)$'), pump))
     app.run_polling()
