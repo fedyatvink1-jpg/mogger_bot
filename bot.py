@@ -1,208 +1,251 @@
-import telebot
-import random
-import time
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+import json, random
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 
-bot = telebot.TeleBot("9088752880:AAG2WZh1LZ-rY-LCXCs8_MZMPCeciOnP3ck")
 OWNER_ID = 8667719634
+TOKEN = "9088752880:AAG2WZh1LZ-rY-LCXCs8_MZMPCeciOnP3ck"
 
-users = {}
-roles = {}
-last_pump = {}
-boosts = {}
+# ========== МОДЕРАЦИЯ ==========
+ROLES = {
+    "user": 0,
+    "helper": 1,
+    "curator": 2,
+    "moderator_ml": 3,
+    "moderator": 4,
+    "admin_ml": 5,
+    "admin": 6,
+    "badmin": 7,
+    "coowner": 8,
+    "owner": 9,
+}
 
-LEVELS = {"user":0,"helper":1,"moderator":2,"curator":3,"junior_admin":4,"admin":5,"senior_admin":6,"coowner":7,"owner":8}
-ROLE_NAMES = {"helper":"Хелпер","moderator":"Модератор","curator":"Куратор","junior_admin":"Младший админ","admin":"Админ","senior_admin":"Старший админ","coowner":"Совладелец","owner":"Владелец"}
+ROLE_NAMES = {
+    "helper": "ХЕЛПЕР",
+    "curator": "КУРАТОР",
+    "moderator_ml": "MODERATOR.ML",
+    "moderator": "МОДЕРАТОР",
+    "admin_ml": "ADMIN.ML",
+    "admin": "АДМИН",
+    "badmin": "BADMIN (ГЛ. АДМИН)",
+    "coowner": "СОВЛАДЕЛЕЦ",
+    "owner": "ВЛАДЕЛЕЦ",
+}
 
-# --- МАГАЗИН ЛУКСМАКСИНГА (только безопасное) ---
-# название, цена, буст к скулам в игре, описание
-SHOP = [
-    ("💧 Вода", 5, 2.0, "Пьёшь воду в игре"),
-    ("😴 Сон", 10, 4.0, "Выспался в игре + отдых"),
-    ("🧴 Уход за кожей", 15, 6.0, "Умылся + крем в игре"),
-    ("🧴 Солнцезащита", 15, 6.0, "SPF в игре"),
-    ("💪 Спорт", 20, 8.0, "Тренировка в игре"),
-    ("🧍 Осанка", 20, 8.0, "Спина прямая в игре"),
-    ("💇 Стрижка", 25, 10.0, "Новая стрижка в игре"),
-    ("🪥 Зубы", 25, 10.0, "Чистые зубы в игре"),
-    ("👔 Стиль", 30, 12.0, "Одежда по стилю в игре"),
-    ("✂️ Брови", 30, 12.0, "Аккуратные брови в игре"),
-]
-
-def get_user(u):
-    if u.id not in users:
-        users[u.id] = {"name": u.first_name, "skuly": 0.0, "hits": 0, "warns": 0}
-    if u.id not in boosts:
-        boosts[u.id] = {"title": ""}
-    return users[u.id]
+try:
+    with open("roles.json", "r") as f: user_roles = json.load(f)
+except: user_roles = {}
 
 def get_role(uid):
     if uid == OWNER_ID: return "owner"
-    return roles.get(uid, "user")
-def get_level(uid): return LEVELS[get_role(uid)]
+    return user_roles.get(str(uid), "user")
 
-def get_rank(s):
-    if s < 20: return "F-Тир"
-    if s < 50: return "D-Тир"
-    if s < 100: return "C-Тир"
-    if s < 200: return "B-Тир"
-    if s < 350: return "A-Тир"
-    if s < 600: return "S-Тир"
-    return "SS-Тир 🗿"
+def get_level(uid):
+    return ROLES.get(get_role(uid), 0)
 
-def main_menu():
-    kb = InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        InlineKeyboardButton("🗿 Качать", callback_data="pump"),
-        InlineKeyboardButton("👤 Профиль", callback_data="profile"),
-        InlineKeyboardButton("🏆 Тир-лист / Топ", callback_data="top"),
-        InlineKeyboardButton("🛒 Магазин / Луксмаксинг", callback_data="shop"),
+def save_roles():
+    with open("roles.json", "w") as f: json.dump(user_roles, f)
+
+def is_top_admin(uid):
+    return get_level(uid) >= ROLES["coowner"]
+
+# ========== ИГРОКИ + ФОТКИ, КОТОРЫЕ ТЫ СКИДАЛ / Я СГЕНЕРИЛ ==========
+# Фотки должны лежать рядом с кодом с этими именами:
+# sub3.jpg - Sub3 💀
+# sub5.jpg - Sub5 😬
+# ltn.jpg - Ltn 😐
+# mtn.jpg - Mtn 😎
+# htn.jpg - Htn 🔥
+# chad.jpg - Chad 😈
+# true_adam.jpg - True Adam 👑
+PLAYER_RANKS = {
+    "sub3": ("sub3.jpg", "Sub3 💀"),
+    "sub5": ("sub5.jpg", "Sub5 😬"),
+    "ltn": ("ltn.jpg", "Ltn 😐"),
+    "mtn": ("mtn.jpg", "Mtn 😎"),
+    "htn": ("htn.jpg", "Htn 🔥"),
+    "chad": ("chad.jpg", "Chad 😈"),
+    "true_adam": ("true_adam.jpg", "True Adam 👑"),
+}
+WEIGHTS = [30, 25, 20, 12, 8, 3, 2]
+
+try:
+    with open("players.json", "r") as f: player_ranks = json.load(f)
+except: player_ranks = {}
+
+def save_players():
+    with open("players.json", "w") as f: json.dump(player_ranks, f)
+
+# ========== СКУЛЫ ==========
+try:
+    with open("stats.json", "r") as f: stats = json.load(f)
+except: stats = {}
+
+def save_stats():
+    with open("stats.json", "w") as f: json.dump(stats, f)
+
+def get_stats(uid):
+    return stats.get(str(uid), {"cheekbones": 0, "pampers": 0})
+
+# ========== КОМАНДЫ ==========
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "👋 Привет!\n\n"
+        "/pump - получить ранг игрока\n"
+        "/mystats - мой профиль\n"
+        "/topcheek - топ по скулам\n\n"
+        "Для модерации:\n"
+        "/grant badmin - выдать BAdmin (реплаем)\n"
+        "/grant coowner - выдать Совладельца (реплаем)\n"
+        "/revoke - забрать модерацию (реплаем)\n\n"
+        "Только для Совладельца и Владельца:\n"
+        "/GiveRank TrueAdam - выдать ранг (реплаем)\n"
+        "/AdminPump - админский пампер (реплаем)"
     )
-    return kb
 
-def shop_menu():
-    kb = InlineKeyboardMarkup(row_width=1)
-    for i, (name, price, boost, desc) in enumerate(SHOP):
-        kb.add(InlineKeyboardButton(f"{name} — {price} скул (+{boost})", callback_data=f"buy_{i}"))
-    kb.add(InlineKeyboardButton("⬅️ Назад", callback_data="menu"))
-    return kb
+async def pump(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    rank = random.choices(list(PLAYER_RANKS.keys()), weights=WEIGHTS, k=1)[0]
+    player_ranks[str(update.effective_user.id)] = rank
+    save_players()
+    photo, caption = PLAYER_RANKS[rank]
+    with open(photo, "rb") as p:
+        await update.message.reply_photo(photo=p, caption=f"Твой ранг: {caption}")
 
-def do_pump(user_obj):
-    uid = user_obj.id
-    u = get_user(user_obj)
-    now = time.time()
-    if uid in last_pump and now - last_pump[uid] < 20:
-        return f"⏳ Подожди ещё {int(20 - (now - last_pump[uid]))} сек"
-    last_pump[uid] = now
-    u["hits"] += 1
-    gain = round(random.uniform(0.38, 1.50), 2)
-    is_crit = (u["hits"] % 5 == 0)
+async def grant(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    my_level = get_level(update.effective_user.id)
+    if my_level < ROLES["moderator"]:
+        await update.message.reply_text("❌ Нет прав выдавать модерацию")
+        return
+    if not update.message.reply_to_message or not context.args:
+        await update.message.reply_text(
+            "Ответь на сообщение и напиши:\n"
+            "/grant helper\n/grant curator\n/grant moderator_ml\n/grant moderator\n"
+            "/grant admin_ml\n/grant admin\n/grant badmin\n/grant coowner"
+        )
+        return
+    role = context.args[0].lower()
+    if role not in ROLES or role in ["user", "owner"]:
+        await update.message.reply_text("Такой модер-роли нет")
+        return
+    if ROLES[role] >= my_level:
+        await update.message.reply_text("❌ Можешь выдавать только ниже себя")
+        return
+    target = update.message.reply_to_message.from_user
+    user_roles[str(target.id)] = role
+    save_roles()
+    await update.message.reply_text(f"✅ @{target.username} теперь {ROLE_NAMES[role]}")
+
+async def revoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    my_level = get_level(update.effective_user.id)
+    if not update.message.reply_to_message:
+        await update.message.reply_text("Ответь на сообщение чела")
+        return
+    target = update.message.reply_to_message.from_user
+    if get_level(target.id) >= my_level:
+        await update.message.reply_text("❌ Не можешь снять равного или выше")
+        return
+    user_roles.pop(str(target.id), None)
+    save_roles()
+    await update.message.reply_text(f"✅ У @{target.username} забрали модерацию")
+
+async def myrole(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(f"Твоя модерация: {ROLE_NAMES.get(get_role(update.effective_user.id), 'USER')}")
+
+async def giverank(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_top_admin(update.effective_user.id):
+        await update.message.reply_text("❌ Это только для Совладельца и Владельца")
+        return
+    if not update.message.reply_to_message or not context.args:
+        await update.message.reply_text(
+            "Ответь на сообщение чела и напиши:\n"
+            "/GiveRank Sub3\n/GiveRank Sub5\n/GiveRank Ltn\n/GiveRank Mtn\n/GiveRank Htn\n/GiveRank Chad\n/GiveRank TrueAdam"
+        )
+        return
+    rank_input = context.args[0].lower().replace("trueadam", "true_adam")
+    if rank_input not in PLAYER_RANKS:
+        await update.message.reply_text("Нет такого ранга. Есть: Sub3, Sub5, Ltn, Mtn, Htn, Chad, TrueAdam")
+        return
+    target = update.message.reply_to_message.from_user
+    player_ranks[str(target.id)] = rank_input
+    save_players()
+    photo, caption = PLAYER_RANKS[rank_input]
+    with open(photo, "rb") as p:
+        await update.message.reply_photo(photo=p, caption=f"👑 Владелец выдал ранг!\n\n@{target.username} теперь: {caption}")
+
+async def adminpump(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_top_admin(update.effective_user.id):
+        await update.message.reply_text("❌ Админский пампер только у Совладельца и Владельца")
+        return
+    if not update.message.reply_to_message:
+        await update.message.reply_text("Ответь на сообщение чела и напиши /AdminPump")
+        return
+    target = update.message.reply_to_message.from_user
+    giver = update.effective_user
+    is_crit = random.random() < 0.15
+    amount = 666 if is_crit else 500
+    s = get_stats(target.id)
+    s["cheekbones"] += amount
+    s["pampers"] += 1
+    stats[str(target.id)] = s
+    save_stats()
     if is_crit:
-        gain = round(gain + 5, 2)
-        u["skuly"] = round(u["skuly"] + gain, 2)
-        return f"💥 КРИТ! +{gain} скул!\nВсего: {u['skuly']} | {get_rank(u['skuly'])}"
-    u["skuly"] = round(u["skuly"] + gain, 2)
-    return f"🗿 +{gain} скул\nВсего: {u['skuly']} | До крита: {5 - u['hits'] % 5} | {get_rank(u['skuly'])}"
+        await update.message.reply_text(
+            f"💅 Был выдан админский пампер!\n\n"
+            f"👑 Выдал: @{giver.username}\n"
+            f"🎁 Получил: @{target.username}\n\n"
+            f"💥 КРИТ!!! КРИТ-ПАМПЕР!!!\n"
+            f"🦴 +666 к скулам!\n"
+            f"🦴 Скулы теперь: {s['cheekbones']}\n\n"
+            f"🎉 ПОЗДРАВЛЯЕМ! Ты получил СЕКРЕТНЫЙ КРИТ-ПАМПЕР!\n"
+            f"Это выпадает редко, ты избранный, брад! 👑\n"
+            f"Твои скулы теперь режут как бритва."
+        )
+    else:
+        await update.message.reply_text(
+            f"💅 Был выдан админский пампер!\n\n"
+            f"👑 Выдал: @{giver.username}\n"
+            f"🎁 Получил: @{target.username}\n\n"
+            f"✨ +500 к скулам!\n"
+            f"🦴 Скулы теперь: {s['cheekbones']}\n\n"
+            f"🎉 Поздравляем с админским пампером!\n"
+            f"Ты получил секретную админскую штуку, её дают только топы."
+        )
 
-def profile_text(user_obj):
-    u = get_user(user_obj)
-    role = ROLE_NAMES.get(get_role(user_obj.id), "Юзер")
-    title = f"\nТитул: {boosts[user_obj.id]['title']}" if boosts[user_obj.id]["title"] else ""
-    return f"👤 {u['name']}{title}\nРоль: {role}\nСкулы: {u['skuly']}\nУдаров: {u['hits']}\nВарны: {u['warns']}\nТир: {get_rank(u['skuly'])}"
+async def mystats(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    s = get_stats(uid)
+    staff = ROLE_NAMES.get(get_role(uid), "USER")
+    player = PLAYER_RANKS.get(player_ranks.get(str(uid), ""), ("", "Нет ранга, напиши /pump"))[1]
+    await update.message.reply_text(
+        f"👤 @{update.effective_user.username}\n\n"
+        f"🛡️ Модерация: {staff}\n"
+        f"⭐ Игрок: {player}\n"
+        f"🦴 Скулы: {s['cheekbones']}\n"
+        f"💅 Памперов получено: {s['pampers']}"
+    )
 
-def top_text():
-    if not users: return "Пока пусто"
-    s = sorted(users.values(), key=lambda x: x["skuly"], reverse=True)[:10]
-    text = "🏆 ТИР-ЛИСТ / ТОП:\n\n"
-    for i, u in enumerate(s, 1):
-        text += f"{i}. {u['name']} — {u['skuly']} | {get_rank(u['skuly'])}\n"
-    return text
+async def myprofile(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await mystats(update, context)
 
-@bot.message_handler(commands=['start','menu'])
-def start(message):
-    bot.send_message(message.chat.id, "🗿 MOGG ARENA\n\nВыбери:", reply_markup=main_menu())
+async def topcheek(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not stats:
+        await update.message.reply_text("Пока никто не памперен, скулы у всех 0 💀")
+        return
+    sorted_top = sorted(stats.items(), key=lambda x: x[1]["cheekbones"], reverse=True)[:10]
+    text = "🏆 ТОП ПО СКУЛАМ:\n\n"
+    for i, (uid, s) in enumerate(sorted_top, 1):
+        text += f"{i}. ID {uid} — {s['cheekbones']} скул 💅\n"
+    await update.message.reply_text(text)
 
-# --- 1 РП КОМАНДА ЛУКСМАКСИНГА ---
-@bot.message_handler(commands=['looksmax'])
-def looksmax(message):
-    u = get_user(message.from_user)
-    bot.send_message(message.chat.id, f"✨ ЛУКСМАКСИНГ / МАГАЗИН\nУ тебя: {u['skuly']} скул\n\nВыбери улучшение (это РП в игре):", reply_markup=shop_menu())
-
-@bot.callback_query_handler(func=lambda call: True)
-def callback(call):
-    bot.answer_callback_query(call.id)
-    if call.data == "menu":
-        bot.send_message(call.message.chat.id, "🗿 MOGG ARENA", reply_markup=main_menu())
-    elif call.data == "pump":
-        bot.send_message(call.message.chat.id, do_pump(call.from_user), reply_markup=main_menu())
-    elif call.data == "profile":
-        bot.send_message(call.message.chat.id, profile_text(call.from_user), reply_markup=main_menu())
-    elif call.data == "top":
-        bot.send_message(call.message.chat.id, top_text(), reply_markup=main_menu())
-    elif call.data == "shop":
-        u = get_user(call.from_user)
-        bot.send_message(call.message.chat.id, f"🛒 МАГАЗИН\nУ тебя: {u['skuly']} скул", reply_markup=shop_menu())
-    elif call.data.startswith("buy_"):
-        idx = int(call.data.split("_")[1])
-        name, price, boost, desc = SHOP[idx]
-        u = get_user(call.from_user)
-        if u["skuly"] < price:
-            bot.send_message(call.message.chat.id, f"Не хватает! Надо {price} скул", reply_markup=main_menu())
-            return
-        u["skuly"] = round(u["skuly"] - price + boost, 2)
-        bot.send_message(call.message.chat.id, f"✅ Купил: {name}\n{desc}\n+{boost} скул! Теперь: {u['skuly']}", reply_markup=main_menu())
-
-# --- МОДЕРАЦИЯ ---
-@bot.message_handler(commands=['warn'])
-def warn(message):
-    if get_level(message.from_user.id) < 1: return
-    if not message.reply_to_message: return
-    t = message.reply_to_message.from_user
-    if get_level(t.id) >= get_level(message.from_user.id):
-        bot.send_message(message.chat.id, "Нельзя старшего!"); return
-    u = get_user(t); u["warns"] += 1
-    bot.send_message(message.chat.id, f"⚠️ {t.first_name} варн {u['warns']}/3")
-    if u["warns"] >= 3:
-        try: bot.ban_chat_member(message.chat.id, t.id)
-        except: pass
-
-@bot.message_handler(commands=['unwarn'])
-def unwarn(message):
-    if get_level(message.from_user.id) < 4: return
-    if not message.reply_to_message: return
-    get_user(message.reply_to_message.from_user)["warns"] = 0
-    bot.send_message(message.chat.id, "✅ Варны сняты")
-
-@bot.message_handler(commands=['mute'])
-def mute(message):
-    if get_level(message.from_user.id) < 2: return
-    if not message.reply_to_message: return
-    try:
-        bot.restrict_chat_member(message.chat.id, message.reply_to_message.from_user.id, can_send_messages=False)
-        bot.send_message(message.chat.id, "🔇 В муте")
-    except: bot.send_message(message.chat.id, "Дай боту админку!")
-
-@bot.message_handler(commands=['ban'])
-def ban(message):
-    if get_level(message.from_user.id) < 3: return
-    if not message.reply_to_message: return
-    try:
-        bot.ban_chat_member(message.chat.id, message.reply_to_message.from_user.id)
-        bot.send_message(message.chat.id, "💀 Забанен")
-    except: bot.send_message(message.chat.id, "Дай боту админку!")
-
-@bot.message_handler(commands=['unban'])
-def unban(message):
-    if get_level(message.from_user.id) < 3: return
-    if not message.reply_to_message: return
-    try: bot.unban_chat_member(message.chat.id, message.reply_to_message.from_user.id); bot.send_message(message.chat.id, "✅ Разбанен")
-    except: pass
-
-@bot.message_handler(commands=['setrole'])
-def setrole(message):
-    if get_level(message.from_user.id) < 6: return
-    if not message.reply_to_message: return
-    try: nr = message.text.split()[1].lower()
-    except: return
-    if nr not in LEVELS or nr in ["user","owner"]: return
-    roles[message.reply_to_message.from_user.id] = nr
-    bot.send_message(message.chat.id, f"✅ Теперь — {ROLE_NAMES[nr]}")
-
-@bot.message_handler(commands=['give'])
-def give(message):
-    if get_level(message.from_user.id) < 5: return
-    if not message.reply_to_message: return
-    try:
-        amt = float(message.text.split()[1])
-        u = get_user(message.reply_to_message.from_user)
-        u["skuly"] = round(u["skuly"] + amt, 2)
-        bot.send_message(message.chat.id, f"👑 +{amt} скул")
-    except: pass
-
-@bot.message_handler(commands=['reset'])
-def reset(message):
-    if message.from_user.id != OWNER_ID: return
-    users.clear(); last_pump.clear()
-    bot.send_message(message.chat.id, "👑 Сезон сброшен!")
-
-bot.polling(non_stop=True)
+app = ApplicationBuilder().token(TOKEN).build()
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("pump", pump))
+app.add_handler(CommandHandler("grant", grant))
+app.add_handler(CommandHandler("revoke", revoke))
+app.add_handler(CommandHandler("myrole", myrole))
+app.add_handler(CommandHandler("GiveRank", giverank))
+app.add_handler(CommandHandler("AdminPump", adminpump))
+app.add_handler(CommandHandler("mystats", mystats))
+app.add_handler(CommandHandler("myprofile", myprofile))
+app.add_handler(CommandHandler("topcheek", topcheek))
+app.run_polling()
